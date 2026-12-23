@@ -855,7 +855,8 @@ const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
    1. SOUND ENGINE — everything synthesised, no external files
    ============================================================ */
 const Sound = (()=>{
-  let ctx=null, master=null, revSend=null, noiseBuf=null, ready=false, enabled=true;
+  let ctx=null, master=null, out=null, revSend=null, noiseBuf=null, ready=false, enabled=true;
+  let level=1;                       // listener volume: 1 normal, .4 soft, 0 off
   const L = {};                     // ambience layers
   let pianoTimer=null, tickTimer=null, birdTimer=null, thunderTimer=null;
   let mood='melancholy', pianoOn=false, tickOn=false, birdOn=false, thunderOn=false;
@@ -908,7 +909,15 @@ const Sound = (()=>{
     // switch silences it. Asking for the playback session moves it to media.
     try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
     ctx=new AC();
-    master=ctx.createGain(); master.gain.value=1; master.connect(ctx.destination);
+    // mix bus → listener volume → limiter → out.
+    // The limiter stops overlapping notes and fireworks from summing past 0 dB,
+    // which is what made loud moments harsh rather than just loud.
+    master=ctx.createGain(); master.gain.value=.34;
+    out=ctx.createGain(); out.gain.value=level;
+    const lim=ctx.createDynamicsCompressor();
+    lim.threshold.value=-10; lim.knee.value=8; lim.ratio.value=12;
+    lim.attack.value=.003; lim.release.value=.25;
+    master.connect(out); out.connect(lim); lim.connect(ctx.destination);
     wakeOnGesture();
     const rev=ctx.createConvolver(); rev.buffer=mkImpulse(3.6,2.4);
     const revOut=ctx.createGain(); revOut.gain.value=.55;
@@ -1038,7 +1047,7 @@ const Sound = (()=>{
   }
 
   const MIX={
-    prologue:{rain:.40,rain2:.14,wind:.15,air:.08,drone:.12,piano:.62,mood:'melancholy',tick:1,bird:0,thunder:0},
+    prologue:{rain:.30,rain2:.10,wind:.10,air:.06,drone:.09,piano:.55,mood:'melancholy',tick:1,bird:0,thunder:0},
     ch1:{rain:.20,rain2:.07,wind:.09,air:.07,drone:.11,piano:.70,mood:'nostalgic',tick:0,bird:0,thunder:0},
     ch2:{rain:.05,rain2:.02,wind:.22,air:.10,drone:.26,piano:.50,mood:'heavy',tick:0,bird:0,thunder:1},
     ch3:{rain:.04,rain2:.02,wind:.07,air:.07,drone:.14,piano:.62,mood:'intimate',tick:0,bird:0,thunder:0},
@@ -1058,8 +1067,8 @@ const Sound = (()=>{
       if(ctx && ctx.state==='suspended'){ try{ await ctx.resume(); }catch(e){} }
       // one soft note right away, so you know within a second that sound is on
       if(ready && ctx.state==='running'){
-        note(NOTE.A3, ctx.currentTime+.12, 7, .085, 1.1);
-        note(NOTE.E4, ctx.currentTime+.55, 6, .055, 1.2);
+        note(NOTE.A3, ctx.currentTime+.12, 7, .06, 1.1);
+        note(NOTE.E4, ctx.currentTime+.55, 6, .04, 1.2);
       }
     },
     scene(name,time){
@@ -1085,7 +1094,7 @@ const Sound = (()=>{
       if(!ready||ctx.state!=='running') return;
       const base=ctx.currentTime+.05;
       ['F4','A4','C5','F5','A5','C6'].forEach((n,i)=>{
-        note(NOTE[n],base+i*.17,7,.085,1.8);
+        note(NOTE[n],base+i*.17,7,.058,1.8);
       });
     },
     /* one heartbeat per second through the last ten */
@@ -1097,20 +1106,20 @@ const Sound = (()=>{
       o.frequency.exponentialRampToValueAtTime(strong?58:50,t+.24);
       const g=ctx.createGain();
       g.gain.setValueAtTime(.0001,t);
-      g.gain.linearRampToValueAtTime(strong?.17:.11,t+.012);
+      g.gain.linearRampToValueAtTime(strong?.12:.08,t+.012);
       g.gain.exponentialRampToValueAtTime(.0001,t+.55);
       o.connect(g); g.connect(master); g.connect(revSend);
       o.start(t); o.stop(t+.65);
-      note(NOTE[strong?'C5':'A4'], t, 2.8, strong?.07:.045, 1.9);
+      note(NOTE[strong?'C5':'A4'], t, 2.8, strong?.055:.035, 1.9);
     },
     fanfare(){
       if(!ready||ctx.state!=='running') return;
       const base=ctx.currentTime+.05;
       ['F3','C4','F4','A4','C5','F5','A5','C6'].forEach((n,i)=>{
-        note(NOTE[n], base+i*.1, 9, .1, 2);
+        note(NOTE[n], base+i*.1, 9, .065, 2);
       });
       ['A3','C4','F4','A4','C5','F5'].forEach((n,i)=>{
-        note(NOTE[n], base+1.5+i*.13, 8, .075, 1.8);
+        note(NOTE[n], base+1.5+i*.13, 8, .05, 1.8);
       });
     },
     /* a shell going up */
@@ -1131,7 +1140,7 @@ const Sound = (()=>{
     /* the burst, and its crackle */
     fwBoom(big,crackle){
       if(!ready||ctx.state!=='running') return;
-      const t0=ctx.currentTime+.02, amp=big?.26:.15;
+      const t0=ctx.currentTime+.02, amp=big?.17:.10;
       const s=ctx.createBufferSource(); s.buffer=noiseBuf; s.playbackRate.value=big?.45:.7;
       const f=ctx.createBiquadFilter(); f.type='lowpass';
       f.frequency.setValueAtTime(big?900:1400,t0);
@@ -1167,6 +1176,16 @@ const Sound = (()=>{
       s.connect(f); f.connect(g); g.connect(master);
       s.start(t); s.stop(t+.06);
     },
+    /* listener volume: 1 normal · .4 soft · 0 silent */
+    setLevel(v){
+      level=v;
+      if(!ready) return;
+      if(v>0 && ctx.state!=='running') ctx.resume().catch(()=>{});
+      const p=out.gain, t=ctx.currentTime;
+      p.cancelScheduledValues(t); p.setValueAtTime(p.value,t);
+      p.linearRampToValueAtTime(v,t+.35);
+    },
+    get level(){ return level; },
     toggle(){
       if(!ready){ this.start(true); return true; }
       if(ctx.state==='running'){ ctx.suspend(); return false; }
@@ -3081,26 +3100,35 @@ function boot(withSound, demoSeconds){
   }
   run();
 }
-/* the button tells the truth: if the browser refused audio, it says so and retries on tap */
+/* the button tells the truth, and cycles the volume: ON → SOFT → OFF */
+const VOL=[{v:1,label:'SOUND ON'},{v:.4,label:'SOUND SOFT'},{v:0,label:'SOUND OFF'}];
+let volStep=0;
 function syncSoundUI(want){
   const live = Sound.live;
   const btn=$('#sound'), txt=$('#soundTxt');
-  btn.classList.toggle('playing', live);
-  txt.textContent = live ? 'SOUND ON' : (want ? 'TAP FOR SOUND' : 'SOUND OFF');
+  const playing = live && VOL[volStep].v>0;
+  btn.classList.toggle('playing', playing);
+  txt.textContent = live ? VOL[volStep].label : (want ? 'TAP FOR SOUND' : 'SOUND OFF');
 }
 $('#begin').onclick=()=>boot(true);
 $('#beginMute').onclick=()=>boot(false);
 $('#sound').onclick=()=>{
-  const on=Sound.toggle();
-  syncSoundUI(on);
-  setTimeout(()=>syncSoundUI(on),600);
+  if(!Sound.live){                       // audio never started — try again
+    Sound.toggle(); volStep=0;
+    syncSoundUI(true);
+    setTimeout(()=>syncSoundUI(true),600);
+    return;
+  }
+  volStep=(volStep+1)%VOL.length;
+  Sound.setLevel(VOL[volStep].v);
+  syncSoundUI(true);
 };
 
 // phones mute Web Audio through the side switch; most people never think of it
 if(window.matchMedia && window.matchMedia('(pointer: coarse)').matches){
   const g=$('#gate');
   if(g){
-    const n=el('div','note','เปิดบนมือถือ: ถ้าไม่ได้ยินเสียง ลองปิดสวิตช์ปิดเสียงข้างเครื่องแล้วเร่งเสียงขึ้น');
+    const n=el('div','note','เปิดบนมือถือ: ถ้าไม่ได้ยินเสียง ลองปิดสวิตช์ปิดเสียงข้างเครื่อง · ระหว่างชมแตะปุ่ม SOUND มุมขวาบนเพื่อปรับเป็นเบาหรือปิดได้');
     n.style.cssText+='margin-top:20px;max-width:24em';
     g.querySelector('.actions')?.appendChild(n);
   }
