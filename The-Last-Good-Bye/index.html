@@ -904,8 +904,12 @@ const Sound = (()=>{
     if(ready) return;
     const AC=window.AudioContext||window.webkitAudioContext;
     if(!AC){ enabled=false; return; }
+    // iOS routes Web Audio to the ringer channel by default, so the side mute
+    // switch silences it. Asking for the playback session moves it to media.
+    try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
     ctx=new AC();
-    master=ctx.createGain(); master.gain.value=.9; master.connect(ctx.destination);
+    master=ctx.createGain(); master.gain.value=1; master.connect(ctx.destination);
+    wakeOnGesture();
     const rev=ctx.createConvolver(); rev.buffer=mkImpulse(3.6,2.4);
     const revOut=ctx.createGain(); revOut.gain.value=.55;
     rev.connect(revOut); revOut.connect(master);
@@ -1012,6 +1016,20 @@ const Sound = (()=>{
   }
   function scheduleAll(){ pianoStep(); tickStep(); birdStep(); thunderStep(); }
 
+  /* phones suspend the context when the screen locks or the tab goes away;
+     bring it back on the next touch or when the page is looked at again */
+  let waking=false;
+  function wakeOnGesture(){
+    if(waking) return;
+    waking=true;
+    const resume=()=>{
+      if(enabled && ctx && ctx.state!=='running'){ ctx.resume().catch(()=>{}); }
+    };
+    ['pointerdown','touchend','keydown'].forEach(ev=>
+      document.addEventListener(ev,resume,{passive:true}));
+    document.addEventListener('visibilitychange',()=>{ if(!document.hidden) resume(); });
+  }
+
   function set(k,v,time=3.2){
     if(!ready||!L[k]) return;
     const p=L[k].g.gain, t=ctx.currentTime;
@@ -1020,7 +1038,7 @@ const Sound = (()=>{
   }
 
   const MIX={
-    prologue:{rain:.30,rain2:.10,wind:.10,air:.06,drone:.09,piano:.55,mood:'melancholy',tick:1,bird:0,thunder:0},
+    prologue:{rain:.40,rain2:.14,wind:.15,air:.08,drone:.12,piano:.62,mood:'melancholy',tick:1,bird:0,thunder:0},
     ch1:{rain:.20,rain2:.07,wind:.09,air:.07,drone:.11,piano:.70,mood:'nostalgic',tick:0,bird:0,thunder:0},
     ch2:{rain:.05,rain2:.02,wind:.22,air:.10,drone:.26,piano:.50,mood:'heavy',tick:0,bird:0,thunder:1},
     ch3:{rain:.04,rain2:.02,wind:.07,air:.07,drone:.14,piano:.62,mood:'intimate',tick:0,bird:0,thunder:0},
@@ -1038,6 +1056,11 @@ const Sound = (()=>{
       if(!sound) return;
       init();
       if(ctx && ctx.state==='suspended'){ try{ await ctx.resume(); }catch(e){} }
+      // one soft note right away, so you know within a second that sound is on
+      if(ready && ctx.state==='running'){
+        note(NOTE.A3, ctx.currentTime+.12, 7, .085, 1.1);
+        note(NOTE.E4, ctx.currentTime+.55, 6, .055, 1.2);
+      }
     },
     scene(name,time){
       const m=MIX[name]; if(!m) return;
@@ -1923,7 +1946,7 @@ function hud(i){
 async function prologue(){
   hud(0); setWorld('room');
   FX.set({rain:.85,drops:.9,dust:.22,stars:0,wind:.25,embers:0});
-  Sound.scene('prologue',5);
+  Sound.scene('prologue',2.2);
   slowZoom(1.0,1.09,80);
   $('#hud').classList.add('on');
 
@@ -3048,8 +3071,8 @@ function boot(withSound, demoSeconds){
   Sound.start(withSound);
   const g=$('#gate'); g.classList.add('hide');
   setTimeout(()=>g.remove(),2500);
-  $('#sound').classList.toggle('playing', withSound);
-  $('#soundTxt').textContent = withSound?'SOUND ON':'SOUND OFF';
+  syncSoundUI(withSound);
+  if(withSound) setTimeout(()=>syncSoundUI(true),1400);   // report what really happened
   $('#hud').classList.add('on');
   if(DEMO.seconds){
     const b=$('#demoBadge');
@@ -3058,13 +3081,30 @@ function boot(withSound, demoSeconds){
   }
   run();
 }
+/* the button tells the truth: if the browser refused audio, it says so and retries on tap */
+function syncSoundUI(want){
+  const live = Sound.live;
+  const btn=$('#sound'), txt=$('#soundTxt');
+  btn.classList.toggle('playing', live);
+  txt.textContent = live ? 'SOUND ON' : (want ? 'TAP FOR SOUND' : 'SOUND OFF');
+}
 $('#begin').onclick=()=>boot(true);
 $('#beginMute').onclick=()=>boot(false);
 $('#sound').onclick=()=>{
   const on=Sound.toggle();
-  $('#sound').classList.toggle('playing',on);
-  $('#soundTxt').textContent = on?'SOUND ON':'SOUND OFF';
+  syncSoundUI(on);
+  setTimeout(()=>syncSoundUI(on),600);
 };
+
+// phones mute Web Audio through the side switch; most people never think of it
+if(window.matchMedia && window.matchMedia('(pointer: coarse)').matches){
+  const g=$('#gate');
+  if(g){
+    const n=el('div','note','เปิดบนมือถือ: ถ้าไม่ได้ยินเสียง ลองปิดสวิตช์ปิดเสียงข้างเครื่องแล้วเร่งเสียงขึ้น');
+    n.style.cssText+='margin-top:20px;max-width:24em';
+    g.querySelector('.actions')?.appendChild(n);
+  }
+}
 
 // idle hint on the gate
 setTimeout(()=>{
