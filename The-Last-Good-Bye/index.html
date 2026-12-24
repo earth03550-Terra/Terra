@@ -454,17 +454,15 @@ textarea.field{min-height:132px}
 /* ---------- the folded crane that carries the letter ---------- */
 .crane{
   position:fixed;left:0;top:0;z-index:25;pointer-events:none;
-  width:132px;will-change:transform;
-  filter:drop-shadow(0 14px 26px rgba(0,0,0,.5)) drop-shadow(0 0 30px rgba(243,216,162,.25));
+  width:150px;perspective:820px;will-change:transform;
+  filter:drop-shadow(0 16px 30px rgba(0,0,0,.5)) drop-shadow(0 0 36px rgba(243,216,162,.2));
 }
-.crane svg{display:block;width:100%;height:auto;overflow:visible}
-.crane .w1,.crane .w2{transform-box:view-box}
-.crane .w1{transform-origin:52px 50px;animation:flapA .46s ease-in-out infinite alternate}
-.crane .w2{transform-origin:56px 48px;animation:flapB .46s ease-in-out infinite alternate}
-.crane.glide .w1,.crane.glide .w2{animation-duration:1.9s}
-@keyframes flapA{from{transform:rotate(-20deg)}to{transform:rotate(28deg)}}
-@keyframes flapB{from{transform:rotate(12deg)}to{transform:rotate(-16deg)}}
-.crane.landing{transition:opacity .5s ease, transform .5s ease}
+.crane-o{transform-style:preserve-3d;will-change:transform}
+.crane svg{display:block;width:100%;height:auto;overflow:visible;transform:scaleX(-1)}
+.crane .w1,.crane .w2{transform-box:view-box;will-change:transform}
+.crane .w1{transform-origin:84px 60px}
+.crane .w2{transform-origin:86px 58px}
+.crane.landing{transition:opacity .55s ease}
 
 /* ---------- unfolding ---------- */
 .paper.folded{transform-origin:50% 50%;backface-visibility:hidden}
@@ -1969,8 +1967,25 @@ const scene = $('#scene'), stage = $('#stage');
 const state = {
   memory:'', letTo:'', letBody:'', letter:'', future:'', carry:'',
   prologuePhoto:'', carryPhoto:'', letterPhoto:'',
-  memoryPhotos:[], futurePhotos:[]
+  memoryPhotos:[], futurePhotos:[],
+  done:{}, draft:{}            // questions already answered; words half-typed
 };
+
+/* A question you have answered is never asked twice: come back after a
+   download or a dropped connection and the story carries on from there. */
+const answered = k => !!(state.done && state.done[k]);
+function markDone(k){ (state.done || (state.done={}))[k]=1; Store.save(); }
+/* keeps what is being typed, so even an unfinished sentence survives a reload */
+function keepDraft(k, field){
+  const d = state.draft || (state.draft={});
+  if(d[k] && !field.value) field.value=d[k];
+  let t;
+  field.addEventListener('input',()=>{
+    d[k]=field.value;
+    clearTimeout(t); t=setTimeout(()=>{ if(booted && !DEMO.seconds) Store.save(); },600);
+  });
+}
+function clearDraft(k){ if(state.draft) delete state.draft[k]; }
 
 function setWorld(name){
   document.querySelectorAll('.set').forEach(s=>s.classList.toggle('on', s.classList.contains('set-'+name)));
@@ -2197,19 +2212,23 @@ async function chapter1(){
   }));
   slot.appendChild(strip);
   slot.appendChild(el('div','note','รูปอยู่ในเครื่องคุณเท่านั้น · เลือกได้ทีละหลายใบ · แตะรูปเพื่อดูเต็มจอ'));
+  const skip=answered('memory');
   scene.appendChild(box);
-  setTimeout(()=>box.classList.add('in'),80);
+  if(!skip) setTimeout(()=>box.classList.add('in'),80);
   const ta=box.querySelector('#memIn');
+  keepDraft('memory',ta);
   ta.addEventListener('input',()=>{ if(Math.random()<.5) Sound.pen(); });
 
-  await new Promise(res=>{
-    box.querySelector('#memSave').onclick=()=>{ state.memory=ta.value.trim(); res(); };
-    box.querySelector('#memSkip').onclick=()=>{ state.memory=''; res(); };
-  });
-  state.memoryPhotos=Photos.byChapter('memories').map(p=>p.id);
-  Store.save();
-
-  await fadeOutEl(box,1100);
+  if(skip){ box.remove(); }
+  else{
+    await new Promise(res=>{
+      box.querySelector('#memSave').onclick=()=>{ state.memory=ta.value.trim(); res(); };
+      box.querySelector('#memSkip').onclick=()=>{ state.memory=''; res(); };
+    });
+    state.memoryPhotos=Photos.byChapter('memories').map(p=>p.id);
+    clearDraft('memory'); markDone('memory');
+    await fadeOutEl(box,1100);
+  }
 
   if(state.memory){
     const card=el('div','memcard');
@@ -2292,10 +2311,12 @@ async function chapter2(){
     chapter:'carry',
     onPick(id){ state.carryPhoto=id; }
   }));
+  const skip=answered('carry');
   scene.appendChild(box);
-  setTimeout(()=>box.classList.add('in'),80);
+  if(!skip) setTimeout(()=>box.classList.add('in'),80);
 
   const ta=box.querySelector('#dropIn');
+  keepDraft('carry',ta);
   ta.addEventListener('input',()=>{ if(Math.random()<.4) Sound.pen(); });
   box.querySelectorAll('.chip').forEach(ch=>{
     ch.onclick=()=>{
@@ -2310,12 +2331,15 @@ async function chapter2(){
     };
   });
 
-  await new Promise(res=>{
-    box.querySelector('#dropGo').onclick=()=>{ state.carry=ta.value.trim(); res(); };
-    box.querySelector('#dropSkip').onclick=()=>{ state.carry=''; res(); };
-  });
-  Store.save();
-  await fadeOutEl(box,1100);
+  if(skip){ box.remove(); }
+  else{
+    await new Promise(res=>{
+      box.querySelector('#dropGo').onclick=()=>{ state.carry=ta.value.trim(); res(); };
+      box.querySelector('#dropSkip').onclick=()=>{ state.carry=''; res(); };
+    });
+    clearDraft('carry'); markDone('carry');
+    await fadeOutEl(box,1100);
+  }
   await narrate(['~วางมันไว้ตรงนี้ก่อน','เดี๋ยวคืนนี้... เราจะปล่อยมันไปพร้อมกัน']);
   await button(actions(),'ไปต่อ');
 }
@@ -2364,24 +2388,29 @@ async function chapter3(){
     chapter:'letter',
     onPick(id){ state.letterPhoto=id; }
   }));
+  const skip=answered('letter');
   scene.appendChild(box);
-  setTimeout(()=>box.classList.add('in'),80);
+  if(!skip) setTimeout(()=>box.classList.add('in'),80);
 
   const to=box.querySelector('#toIn'), body=box.querySelector('#letIn');
+  keepDraft('letTo',to); keepDraft('letBody',body);
   box.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{
     box.querySelectorAll('.chip').forEach(x=>x.classList.remove('sel'));
     c.classList.add('sel'); to.value=c.dataset.t; Sound.pen();
   });
   body.addEventListener('input',()=>{ if(Math.random()<.45) Sound.pen(); });
 
-  await new Promise(res=>{
-    box.querySelector('#letGo').onclick=()=>{
-      state.letTo=to.value.trim(); state.letBody=body.value.trim(); res();
-    };
-    box.querySelector('#letSkip').onclick=()=>{ state.letTo=''; state.letBody=''; res(); };
-  });
-  Store.save();
-  await fadeOutEl(box,1100);
+  if(skip){ box.remove(); }
+  else{
+    await new Promise(res=>{
+      box.querySelector('#letGo').onclick=()=>{
+        state.letTo=to.value.trim(); state.letBody=body.value.trim(); res();
+      };
+      box.querySelector('#letSkip').onclick=()=>{ state.letTo=''; state.letBody=''; res(); };
+    });
+    clearDraft('letTo'); clearDraft('letBody'); markDone('letter');
+    await fadeOutEl(box,1100);
+  }
 
   // letter preview
   const paper=makePaper(
@@ -2463,52 +2492,102 @@ function dissolveNode(node, colors, opt){
 }
 
 /* ---- a paper crane carries the letter in, then unfolds into it ---- */
-const CRANE_SVG=`<svg viewBox="0 0 150 104" xmlns="http://www.w3.org/2000/svg">
-  <polygon points="4,26 50,52 28,68" fill="#C9B691"/>
-  <polygon points="4,26 50,52 34,34" fill="#DCCCAE"/>
-  <g class="w2"><polygon points="58,50 112,8 96,58" fill="#C2AF8C"/></g>
-  <polygon points="50,52 96,50 82,80 56,68" fill="#E4D5B6"/>
-  <polygon points="96,50 146,30 118,46" fill="#EFE3CA"/>
-  <polygon points="146,30 134,40 126,33" fill="#BFAB86"/>
-  <g class="w1">
-    <polygon points="52,54 100,4 92,60" fill="#F7F1E2"/>
-    <polygon points="52,54 100,4 74,52" fill="#EADEC4"/>
+const CRANE_SVG=`<svg viewBox="0 0 180 124" xmlns="http://www.w3.org/2000/svg">
+ <g stroke="#9c8558" stroke-width=".7" stroke-linejoin="round" stroke-linecap="round">
+  <polygon points="8,30 60,62 64,76" fill="#C0AB86"/>
+  <polygon points="8,30 60,62 38,44" fill="#DED0AE"/>
+  <g class="w2">
+   <polygon points="78,58 148,16 120,66" fill="#B29D78"/>
+   <polygon points="78,58 148,16 108,52" fill="#C4AE88"/>
   </g>
-  <polygon points="56,68 82,80 66,88" fill="#D3C09C"/>
+  <polygon points="60,62 118,56 100,80 68,78" fill="#E7D9BB"/>
+  <polygon points="68,78 100,80 88,104 74,96" fill="#C9B590"/>
+  <polygon points="118,56 126,72 172,22" fill="#F0E5CB"/>
+  <polygon points="126,72 172,22 158,36" fill="#CBB792"/>
+  <polygon points="172,22 154,26 160,38" fill="#A38C64"/>
+  <g class="w1">
+   <polygon points="70,64 88,0 104,62" fill="#F8F2E4"/>
+   <polygon points="70,64 88,0 80,56" fill="#E9DDC3"/>
+   <polygon points="104,62 88,0 116,54" fill="#D7C8A5"/>
+  </g>
+ </g>
 </svg>`;
 
-/* flies in on a long curve, wings beating, and settles over the target */
+/* Glides in the way folded paper actually does: always drifting one way so it
+   never has to turn round, riding a long undulation, the nose lagging behind
+   the direction of travel, wings beating hard at first and settling to a glide. */
 function flyCraneTo(target, opt){
   opt=opt||{};
   return new Promise(resolve=>{
     const r=target.getBoundingClientRect();
     const toX=r.left+r.width/2, toY=r.top+r.height/2;
-    const c=el('div','crane'); c.innerHTML=CRANE_SVG;
-    document.body.appendChild(c);
+    const c=el('div','crane');
+    c.innerHTML='<div class="crane-o">'+CRANE_SVG+'</div>';
     const W=innerWidth, H=innerHeight;
-    const put=(x,y,a,s)=>{ c.style.transform=
-      `translate(${x}px,${y}px) translate(-50%,-50%) rotate(${a}deg) scale(${s})`; };
+    // placed before it joins the page, so it never flashes at the corner
+    c.style.transform= REDUCED
+      ? `translate(${toX}px,${toY}px) translate(-50%,-50%) scale(.8)`
+      : `translate(${W+200}px,${H*.06}px) translate(-50%,-50%) scale(1.18)`;
+    document.body.appendChild(c);
+    const o=c.querySelector('.crane-o');
+    const w1=c.querySelector('.w1'), w2=c.querySelector('.w2');
 
-    if(REDUCED){ put(toX,toY,0,.8); setTimeout(()=>resolve(c),300); return; }
+    if(REDUCED){ setTimeout(()=>resolve(c),260); return; }
 
-    // cubic curve: in from the upper left, out wide to the right, back to centre
-    const P=[{x:-150,y:H*.20},{x:W*.34,y:-70},{x:W*1.02,y:H*.46},{x:toX,y:toY}];
-    const at=u=>{
-      const v=1-u;
-      return {
-        x: v*v*v*P[0].x + 3*v*v*u*P[1].x + 3*v*u*u*P[2].x + u*u*u*P[3].x,
-        y: v*v*v*P[0].y + 3*v*v*u*P[1].y + 3*v*u*u*P[2].y + u*u*u*P[3].y
-      };
-    };
-    const dur=opt.dur||4600, t0=performance.now();
-    put(P[0].x,P[0].y,0,1.15);
+    // every waypoint sits left of the one before it
+    const P=[
+      {x:W+200,  y:H*.06},
+      {x:W*.82,  y:H*.30},
+      {x:W*.68,  y:H*.13},
+      {x:W*.58,  y:H*.42},
+      {x:toX,    y:toY}
+    ];
+    const pts=[P[0],...P,P[P.length-1]];
+    function spline(u){
+      const n=P.length-1;
+      const s=Math.min(n-1e-6,Math.max(0,u)*n);
+      const i=Math.floor(s), f=s-i, f2=f*f, f3=f2*f;
+      const cr=(a,b,cc,d)=>.5*((2*b)+(-a+cc)*f+(2*a-5*b+4*cc-d)*f2+(-a+3*b-3*cc+d)*f3);
+      const p0=pts[i],p1=pts[i+1],p2=pts[i+2],p3=pts[i+3];
+      return {x:cr(p0.x,p1.x,p2.x,p3.x), y:cr(p0.y,p1.y,p2.y,p3.y)};
+    }
+    const wrap=a=>{ while(a>180)a-=360; while(a<-180)a+=360; return a; };
+
+    const dur=opt.dur||5400;
+    const t0=performance.now();
+    let last=t0, ang=0, flap=0;
+
     function frame(now){
+      const dt=Math.min(.05,(now-last)/1000); last=now;
       const t=Math.min(1,(now-t0)/dur);
-      const u=t<.85 ? (t/.85)*.9 : .9+(1-Math.pow(1-(t-.85)/.15,3))*.1;  // eases to a stop
-      const p=at(u), q=at(Math.min(1,u+.012));
-      const a=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI;
-      put(p.x,p.y, a*.55, 1.15-.35*t);
-      if(t>.62) c.classList.add('glide');
+      const fade=1-t;
+
+      // distance eased out, with a slight surge and ease as it rides the air
+      const base=1-Math.pow(1-t,2.1);
+      const u=Math.min(1,Math.max(0, base - .03*Math.sin(t*Math.PI*3)*fade));
+      const p=spline(u), q=spline(Math.min(1,u+.004));
+
+      const bob  = Math.sin(t*Math.PI*4.4+.6)*16*fade;
+      const sway = Math.sin(t*Math.PI*2.6)*10*fade;
+      const x=p.x+sway, y=p.y+bob;
+
+      // the nose follows the path, damped, so it never snaps round
+      const dy=(q.y-p.y)+Math.cos(t*Math.PI*4.4+.6)*1.1*fade;
+      const want=wrap(Math.atan2(dy,(q.x-p.x)||-1e-4)*180/Math.PI-180)*.62;
+      ang += wrap(want-ang)*Math.min(1,dt*5.5);
+
+      // hard beats to begin with, easing into a glide
+      flap += dt*(9.5*Math.pow(fade,1.6)+1.1);
+      const a=Math.sin(flap);
+      const s=Math.sign(a)*Math.pow(Math.abs(a),.62);
+      w1.style.transform=`rotate(${-8+s*30}deg)`;
+      w2.style.transform=`rotate(${6-s*20}deg)`;
+
+      const flut=Math.sin(t*Math.PI*5.5)*8*fade;          // paper catching the air
+      c.style.transform=
+        `translate(${x}px,${y}px) translate(-50%,-50%) scale(${1.18-.4*t})`;
+      o.style.transform=`rotateX(${flut}deg) rotateZ(${ang+s*2.4}deg)`;
+
       if(t<1) requestAnimationFrame(frame); else resolve(c);
     }
     requestAnimationFrame(frame);
@@ -2693,23 +2772,28 @@ async function chapter5(){
     onAdd(){ fstrip.refresh(); }
   }));
   fs.appendChild(fstrip);
+  const skip=answered('future');
   scene.appendChild(box);
-  setTimeout(()=>box.classList.add('in'),80);
+  if(!skip) setTimeout(()=>box.classList.add('in'),80);
 
   const ta=box.querySelector('#futIn');
+  keepDraft('future',ta);
   ta.addEventListener('input',()=>{ if(Math.random()<.45) Sound.pen(); });
   box.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{
     ta.value = (ta.value.trim()? ta.value.replace(/\s*$/,'')+'\n' : '') + c.textContent + ' ';
     ta.focus(); Sound.pen();
   });
 
-  await new Promise(res=>{
-    box.querySelector('#futGo').onclick=()=>{ state.future=ta.value.trim(); res(); };
-    box.querySelector('#futSkip').onclick=()=>{ state.future=''; res(); };
-  });
-  state.futurePhotos=Photos.byChapter('future').map(p=>p.id);
-  Store.save();
-  await fadeOutEl(box,1100);
+  if(skip){ box.remove(); }
+  else{
+    await new Promise(res=>{
+      box.querySelector('#futGo').onclick=()=>{ state.future=ta.value.trim(); res(); };
+      box.querySelector('#futSkip').onclick=()=>{ state.future=''; res(); };
+    });
+    state.futurePhotos=Photos.byChapter('future').map(p=>p.id);
+    clearDraft('future'); markDone('future');
+    await fadeOutEl(box,1100);
+  }
 
   if(state.future || state.futurePhotos.length){
     // kept word for word, so the very same letter can come back at midnight
@@ -3381,6 +3465,11 @@ async function boot(withSound, demoSeconds, saved){
       Store.chapter=DEMO.from;
     }catch(e){}
   }
+
+  // a download, a switched tab or a closed app must not cost a half-typed line
+  const flush=()=>{ if(!DEMO.seconds) Store.save(); };
+  addEventListener('pagehide',flush);
+  addEventListener('visibilitychange',()=>{ if(document.hidden) flush(); });
 
   const g=$('#gate'); g.classList.add('hide');
   setTimeout(()=>g.remove(),2500);
