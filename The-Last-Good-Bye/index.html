@@ -444,6 +444,12 @@ textarea.field{min-height:132px}
   letter-spacing:.14em;color:#6b5a3c;
 }
 .paper.float{backface-visibility:hidden}
+/* the letter that drifts down at midnight, then breathes where it lands */
+@keyframes letterFloat{
+  from{transform:rotate(var(--lr,-.8deg)) translateY(0)}
+  to{transform:rotate(calc(var(--lr,-.8deg) + .6deg)) translateY(-10px)}
+}
+.paper.afloat{animation:letterFloat 7.5s ease-in-out infinite alternate}
 
 /* countdown */
 .count{display:flex;gap:clamp(14px,4vw,40px);justify-content:center;margin:clamp(22px,4vh,36px) 0}
@@ -2304,6 +2310,56 @@ function dissolveNode(node, colors, opt){
   });
 }
 
+/* The reverse of the dissolve: it drifts down out of the sky and takes shape
+   from the top edge down, motes streaming off the line that is forming. */
+function formNode(node, colors, opt){
+  opt=opt||{};
+  return new Promise(resolve=>{
+    const dur  = opt.dur  || 3600;
+    const drop = opt.drop || .40;
+    const rot  = opt.rot  != null ? opt.rot : -.8;
+    const rate = (opt.rate || 6) * (REDUCED ? .35 : 1);
+    const soft = .18;
+    node.style.transition='none';
+    node.style.willChange='transform,opacity,filter,mask-image';
+    const t0=performance.now();
+    let carry=0;
+
+    function frame(now){
+      const t=Math.min(1,(now-t0)/dur);
+      const e=1-Math.pow(1-t,3);                       // settles rather than lands
+      node.style.transform=
+        `translateY(${-(1-e)*drop*innerHeight}px) scale(${.88+.12*e}) rotate(${rot*e}deg)`;
+      node.style.filter=`blur(${(1-e)*(1-e)*9}px)`;
+      node.style.opacity=String(Math.min(1,t*2.4));
+
+      const lo=Math.max(0,(t-soft)*100), hi=Math.min(100,t*100+soft*100);
+      const mask=`linear-gradient(to bottom, #000 ${lo}%, rgba(0,0,0,.45) ${(lo+hi)/2}%, transparent ${hi}%)`;
+      node.style.webkitMaskImage=mask; node.style.maskImage=mask;
+
+      const r=node.getBoundingClientRect();
+      if(r.width && t<.97){
+        const D=FX.dpr;
+        const yA=(r.top + lo/100*r.height)*D;
+        const yB=(r.top + hi/100*r.height)*D;
+        carry += rate*(1-t*.3);
+        const n=Math.floor(carry); carry-=n;
+        if(n>0) FX.emit(r.left*D, r.right*D, Math.min(yA,yB), Math.max(yA,yB), n, colors);
+      }
+      if(t<1) requestAnimationFrame(frame);
+      else{
+        node.style.webkitMaskImage='none'; node.style.maskImage='none';
+        node.style.filter='none'; node.style.opacity='1';
+        node.style.setProperty('--lr', rot+'deg');
+        node.style.transform=`rotate(${rot}deg)`;
+        if(!REDUCED) node.classList.add('afloat');
+        resolve();
+      }
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
 async function chapter4(){
   await crossfade(async()=>{
     hud(4); setWorld('field');
@@ -2468,8 +2524,10 @@ async function chapter5(){
   await fadeOutEl(box,1100);
 
   if(state.future || state.futurePhotos.length){
+    // kept word for word, so the very same letter can come back at midnight
+    state.futureBody = state.future || 'ฉันยังไม่รู้ว่าปีหน้าจะเป็นยังไง\nแต่ฉันจะพยายามใจดีกับตัวเองให้มากกว่านี้';
     const paper=makePaper('ถึงตัวฉันในวันที่ 1 มกราคม 2027',
-      state.future || 'ฉันยังไม่รู้ว่าปีหน้าจะเป็นยังไง\nแต่ฉันจะพยายามใจดีกับตัวเองให้มากกว่านี้',
+      state.futureBody,
       'จากฉันในคืนสุดท้ายของปี 2026');
     paper.style.cssText+='opacity:0;transform:translateY(20px);transition:1.8s var(--ease)';
     scene.appendChild(paper);
@@ -2931,6 +2989,7 @@ async function newYearMoment(){
     <div class="sayline" id="hnySay"></div>`;
   scene.appendChild(hny);
   setTimeout(()=>hny.classList.add('in'),60);
+  let closing=hny;                 // whichever block is on screen when we leave
 
   fireworksOn(1);
   await wait(2600);
@@ -2943,7 +3002,35 @@ async function newYearMoment(){
     'และหากวันไหนเหนื่อยอีก',
     'อย่าลืมว่า... คุณไม่จำเป็นต้องเข้มแข็งตลอดเวลาก็ได้'
   ], 3400);
-  await wait(1200);
+  await wait(1400);
+
+  // the letter written to this exact date arrives, right on time
+  if(state.futureBody){
+    await fadeOutEl(hny,1500);
+
+    const wrap=el('div','inter');
+    const say=el('div','sayline');
+    wrap.appendChild(say);
+    scene.appendChild(wrap);
+    setTimeout(()=>wrap.classList.add('in'),60);
+
+    sayNow(say,'ยังจำจดหมายที่คุณเขียนถึงตัวเองได้ไหม');
+    await wait(3300);
+    sayNow(say,'วันนี้... คือวันที่ 1 มกราคม 2027 แล้วนะ');
+    await wait(3000);
+
+    const letter=makePaper('ถึงตัวฉันในวันที่ 1 มกราคม 2027',
+      state.futureBody, 'จากฉันในคืนสุดท้ายของปี 2026');
+    letter.style.opacity='0';
+    wrap.appendChild(letter);
+    Sound.chime();
+    await formNode(letter, null, {dur:3800, drop:.42, rot:-.9, rate:7});
+
+    await wait(1000);
+    sayNow(say,'มันมาถึงมือคุณแล้ว');
+    await wait(2600);
+    closing=wrap;
+  }
 
   const act=actions();
   const go=el('button','btn warm','เริ่มต้นชีวิตใหม่');
@@ -2957,7 +3044,7 @@ async function newYearMoment(){
   fireworksOff();
   FX.onBurst=null;
   act.remove();
-  await fadeOutEl(hny,1400);
+  await fadeOutEl(closing,1400);
 }
 
 /* ---- CHAPTER 07 — a new beginning ---- */
