@@ -451,6 +451,37 @@ textarea.field{min-height:132px}
 }
 .paper.afloat{animation:letterFloat 7.5s ease-in-out infinite alternate}
 
+/* ---------- the folded crane that carries the letter ---------- */
+.crane{
+  position:fixed;left:0;top:0;z-index:25;pointer-events:none;
+  width:132px;will-change:transform;
+  filter:drop-shadow(0 14px 26px rgba(0,0,0,.5)) drop-shadow(0 0 30px rgba(243,216,162,.25));
+}
+.crane svg{display:block;width:100%;height:auto;overflow:visible}
+.crane .w1,.crane .w2{transform-box:view-box}
+.crane .w1{transform-origin:52px 50px;animation:flapA .46s ease-in-out infinite alternate}
+.crane .w2{transform-origin:56px 48px;animation:flapB .46s ease-in-out infinite alternate}
+.crane.glide .w1,.crane.glide .w2{animation-duration:1.9s}
+@keyframes flapA{from{transform:rotate(-20deg)}to{transform:rotate(28deg)}}
+@keyframes flapB{from{transform:rotate(12deg)}to{transform:rotate(-16deg)}}
+.crane.landing{transition:opacity .5s ease, transform .5s ease}
+
+/* ---------- unfolding ---------- */
+.paper.folded{transform-origin:50% 50%;backface-visibility:hidden}
+.paper.folded .to,.paper.folded .body,.paper.folded .sign{opacity:0;transition:opacity .9s var(--ease)}
+.paper.opened .to,.paper.opened .body,.paper.opened .sign{opacity:1}
+.crease{
+  position:absolute;left:0;right:0;height:1px;pointer-events:none;z-index:3;
+  background:linear-gradient(90deg,transparent,rgba(120,98,58,.55) 12%,rgba(120,98,58,.55) 88%,transparent);
+  box-shadow:0 1px 0 rgba(255,255,255,.55);
+  transition:opacity 1.2s var(--ease);
+}
+.crease.v{
+  left:50%;right:auto;top:0;bottom:0;width:1px;height:auto;
+  background:linear-gradient(180deg,transparent,rgba(120,98,58,.5) 12%,rgba(120,98,58,.5) 88%,transparent);
+  box-shadow:1px 0 0 rgba(255,255,255,.5);
+}
+
 /* countdown */
 .count{display:flex;gap:clamp(14px,4vw,40px);justify-content:center;margin:clamp(22px,4vh,36px) 0}
 .count div{min-width:58px}
@@ -592,7 +623,9 @@ textarea.field{min-height:132px}
 
 /* loader / gate */
 #gate{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:var(--midnight);
+  overflow-y:auto;scrollbar-width:none;
   transition:opacity 2.4s var(--ease), visibility 2.4s}
+#gate::-webkit-scrollbar{width:0;height:0}
 #gate.hide{opacity:0;visibility:hidden}
 .gate-in{text-align:center;padding:30px;animation:gateIn 2.6s var(--ease) both}
 @keyframes gateIn{from{opacity:0;filter:blur(14px)}to{opacity:1;filter:blur(0)}}
@@ -816,9 +849,12 @@ textarea.field{min-height:132px}
   <div class="pm-head">
     <div>
       <h3>Your Photos</h3>
-      <p>รูปทั้งหมดอยู่ในเครื่องคุณเท่านั้น ไม่ถูกส่งขึ้นเซิร์ฟเวอร์ใด ๆ</p>
+      <p>รูปทั้งหมดอยู่ในเครื่องคุณเท่านั้น ไม่ถูกส่งขึ้นเซิร์ฟเวอร์ใด ๆ<br>และถูกเก็บไว้ในเครื่องเพื่อให้กลับมาเล่นต่อได้</p>
     </div>
-    <button class="btn ghost in" id="pmClose">ปิด</button>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end">
+      <button class="btn ghost in" id="pmWipe">ลบข้อมูลที่บันทึกไว้</button>
+      <button class="btn ghost in" id="pmClose">ปิด</button>
+    </div>
   </div>
   <div class="pm-grid" id="pmGrid"></div>
 </div>
@@ -1535,7 +1571,7 @@ const Photos = (()=>{
         const r=await shrink(f);
         const url=URL.createObjectURL(r.blob);
         const img=await load(url);
-        items.push({id:'p'+(++seq), url, img, w:r.w, h:r.h, caption:'', chapter:chapter||'', name:f.name||'photo'});
+        items.push({id:'p'+(++seq), url, img, blob:r.blob, w:r.w, h:r.h, caption:'', chapter:chapter||'', name:f.name||'photo'});
       }catch(e){ errs.push('เปิด “'+(f.name||'ไฟล์นี้')+'” ไม่ได้ ลองไฟล์อื่นดูนะ'); }
     }
     notify();
@@ -1553,7 +1589,7 @@ const Photos = (()=>{
       const url=URL.createObjectURL(r.blob);
       const img=await load(url);
       URL.revokeObjectURL(old);
-      Object.assign(items[i],{url,img,w:r.w,h:r.h,name:file.name||items[i].name});
+      Object.assign(items[i],{url,img,blob:r.blob,w:r.w,h:r.h,name:file.name||items[i].name});
       notify();
       return [];
     }catch(e){ return ['เปิดไฟล์นี้ไม่ได้']; }
@@ -1577,8 +1613,32 @@ const Photos = (()=>{
     notify();
   }
 
+  /* for keeping the photos between visits */
+  function dump(){
+    return items.map((p,i)=>({id:p.id, ord:i, blob:p.blob, w:p.w, h:p.h,
+      caption:p.caption, chapter:p.chapter, name:p.name}));
+  }
+  async function restore(recs){
+    const list=(recs||[]).filter(r=>r&&r.blob).sort((a,b)=>(a.ord||0)-(b.ord||0));
+    for(const r of list){
+      try{
+        const url=URL.createObjectURL(r.blob);
+        const img=await load(url);
+        items.push({id:r.id, url, img, blob:r.blob, w:r.w, h:r.h,
+          caption:r.caption||'', chapter:r.chapter||'', name:r.name||'photo'});
+        const n=parseInt(String(r.id).replace(/\D/g,''),10);
+        if(Number.isFinite(n) && n>seq) seq=n;
+      }catch(e){}
+    }
+    notify();
+  }
+  function wipe(){
+    items.forEach(p=>{ try{ URL.revokeObjectURL(p.url); }catch(e){} });
+    items.length=0; notify();
+  }
+
   return {
-    items, add, replace, remove, move,
+    items, add, replace, remove, move, dump, restore, wipe,
     get(id){ return items.find(p=>p.id===id)||null; },
     byChapter(ch){ return items.filter(p=>p.chapter===ch); },
     onChange(f){ listeners.push(f); },
@@ -1588,6 +1648,85 @@ const Photos = (()=>{
 })();
 
 const CH_NAMES={prologue:'คืนสุดท้ายของปี', memories:'ความทรงจำ', carry:'สิ่งที่แบกไว้', letter:'จดหมาย', future:'ปีหน้า'};
+
+/* ============================================================
+   2c. REMEMBERING THE VISIT — so a dropped connection or a closed
+   tab does not throw the whole evening away. Everything stays on
+   this device: text in localStorage, photos in IndexedDB.
+   ============================================================ */
+const Store = (()=>{
+  const KEY='tlg.save.v1', DB='tlg-photos', ST='p';
+  const MAX_AGE=1000*60*60*24*45;
+  let dbp=null, pending=null;
+
+  function db(){
+    if(dbp) return dbp;
+    dbp=new Promise(res=>{
+      try{
+        if(!window.indexedDB){ res(null); return; }
+        const r=indexedDB.open(DB,1);
+        r.onupgradeneeded=()=>{ try{ r.result.createObjectStore(ST,{keyPath:'id'}); }catch(e){} };
+        r.onsuccess=()=>res(r.result);
+        r.onerror=()=>res(null);
+        r.onblocked=()=>res(null);
+        setTimeout(()=>res(null),4000);
+      }catch(e){ res(null); }
+    });
+    return dbp;
+  }
+  async function writePhotos(){
+    const d=await db(); if(!d) return;
+    const recs=Photos.dump();
+    try{
+      await new Promise((res,rej)=>{
+        const tx=d.transaction(ST,'readwrite'), s=tx.objectStore(ST);
+        s.clear();
+        recs.forEach(r=>{ try{ s.put(r); }catch(e){} });
+        tx.oncomplete=res; tx.onerror=()=>rej(tx.error); tx.onabort=()=>rej(tx.error);
+      });
+    }catch(e){}
+  }
+  return {
+    chapter:0,
+    save(chapter){
+      if(typeof chapter==='number') this.chapter=chapter;
+      try{
+        localStorage.setItem(KEY, JSON.stringify({
+          v:1, chapter:this.chapter, ts:Date.now(), state:{...state}
+        }));
+      }catch(e){}
+      clearTimeout(pending);
+      pending=setTimeout(writePhotos,900);     // photos are heavier; batch them
+    },
+    read(){
+      try{
+        const raw=localStorage.getItem(KEY);
+        if(!raw) return null;
+        const o=JSON.parse(raw);
+        if(!o || o.v!==1 || typeof o.chapter!=='number' || !o.state) return null;
+        if(!o.ts || Date.now()-o.ts > MAX_AGE) return null;
+        return o;
+      }catch(e){ return null; }
+    },
+    async photos(){
+      const d=await db(); if(!d) return [];
+      try{
+        return await new Promise(res=>{
+          const tx=d.transaction(ST,'readonly'), q=tx.objectStore(ST).getAll();
+          q.onsuccess=()=>res(q.result||[]);
+          q.onerror=()=>res([]);
+          setTimeout(()=>res([]),4000);
+        });
+      }catch(e){ return []; }
+    },
+    async clear(){
+      clearTimeout(pending);
+      try{ localStorage.removeItem(KEY); }catch(e){}
+      const d=await db(); if(!d) return;
+      try{ d.transaction(ST,'readwrite').objectStore(ST).clear(); }catch(e){}
+    }
+  };
+})();
 
 /* ---------- small UI helpers ---------- */
 const ICON_UP='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M3 16.5V19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2.5"/><path d="M12 15V3"/><path d="M7.5 7.5 12 3l4.5 4.5"/></svg>';
@@ -1684,7 +1823,11 @@ function polaroid(p,{editable=false,small=false,size=''}={}){
     ta.placeholder='เขียนคำบรรยายสั้น ๆ...';
     ta.value=p.caption||'';
     const grow=()=>{ ta.style.height='auto'; ta.style.height=ta.scrollHeight+'px'; };
-    ta.addEventListener('input',()=>{ p.caption=ta.value; grow(); if(Math.random()<.4) Sound.pen(); });
+    ta.addEventListener('input',()=>{
+      p.caption=ta.value; grow();
+      if(Math.random()<.4) Sound.pen();
+      if(booted && !DEMO.seconds) Store.save();
+    });
     setTimeout(grow,40);
     f.appendChild(ta);
   }else{
@@ -1799,11 +1942,17 @@ function alertLine(msg){
 function openManager(){ renderManager(); $('#pm').classList.add('on'); overlayOpen=true; }
 function closeManager(){ $('#pm').classList.remove('on'); overlayOpen=$('#lightbox').classList.contains('on'); }
 $('#pmClose').addEventListener('click',closeManager);
+askTwice($('#pmWipe'),'ลบทั้งหมดจริงไหม?',async()=>{
+  await Store.clear();
+  Photos.wipe();
+  location.reload();
+});
 $('#photosBtn').addEventListener('click',openManager);
 Photos.onChange(()=>{
   $('#pcount').textContent=Photos.count;
   $('#photosBtn').classList.toggle('on', Photos.count>0);
   if($('#pm').classList.contains('on')) renderManager();
+  if(booted && !DEMO.seconds) Store.save();
 });
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){ closeLightbox(); closeManager(); }
@@ -1994,7 +2143,7 @@ async function prologue(){
   box.appendChild(photoSlot({
     title:'เพิ่มรูปเปิดเรื่อง (ไม่บังคับ)',
     chapter:'prologue',
-    note:'รูปของคุณอยู่ในเครื่องคุณเท่านั้น ไม่ถูกส่งขึ้นเซิร์ฟเวอร์ใด ๆ และจะหายไปเมื่อปิดหน้านี้',
+    note:'รูปของคุณอยู่ในเครื่องคุณเท่านั้น ไม่ถูกส่งขึ้นเซิร์ฟเวอร์ใด ๆ และถูกเก็บไว้ในเครื่องเพื่อให้กลับมาเล่นต่อได้',
     onPick(id){ state.prologuePhoto=id; }
   }));
   scene.appendChild(box);
@@ -2058,6 +2207,7 @@ async function chapter1(){
     box.querySelector('#memSkip').onclick=()=>{ state.memory=''; res(); };
   });
   state.memoryPhotos=Photos.byChapter('memories').map(p=>p.id);
+  Store.save();
 
   await fadeOutEl(box,1100);
 
@@ -2164,6 +2314,7 @@ async function chapter2(){
     box.querySelector('#dropGo').onclick=()=>{ state.carry=ta.value.trim(); res(); };
     box.querySelector('#dropSkip').onclick=()=>{ state.carry=''; res(); };
   });
+  Store.save();
   await fadeOutEl(box,1100);
   await narrate(['~วางมันไว้ตรงนี้ก่อน','เดี๋ยวคืนนี้... เราจะปล่อยมันไปพร้อมกัน']);
   await button(actions(),'ไปต่อ');
@@ -2229,6 +2380,7 @@ async function chapter3(){
     };
     box.querySelector('#letSkip').onclick=()=>{ state.letTo=''; state.letBody=''; res(); };
   });
+  Store.save();
   await fadeOutEl(box,1100);
 
   // letter preview
@@ -2310,54 +2462,89 @@ function dissolveNode(node, colors, opt){
   });
 }
 
-/* The reverse of the dissolve: it drifts down out of the sky and takes shape
-   from the top edge down, motes streaming off the line that is forming. */
-function formNode(node, colors, opt){
+/* ---- a paper crane carries the letter in, then unfolds into it ---- */
+const CRANE_SVG=`<svg viewBox="0 0 150 104" xmlns="http://www.w3.org/2000/svg">
+  <polygon points="4,26 50,52 28,68" fill="#C9B691"/>
+  <polygon points="4,26 50,52 34,34" fill="#DCCCAE"/>
+  <g class="w2"><polygon points="58,50 112,8 96,58" fill="#C2AF8C"/></g>
+  <polygon points="50,52 96,50 82,80 56,68" fill="#E4D5B6"/>
+  <polygon points="96,50 146,30 118,46" fill="#EFE3CA"/>
+  <polygon points="146,30 134,40 126,33" fill="#BFAB86"/>
+  <g class="w1">
+    <polygon points="52,54 100,4 92,60" fill="#F7F1E2"/>
+    <polygon points="52,54 100,4 74,52" fill="#EADEC4"/>
+  </g>
+  <polygon points="56,68 82,80 66,88" fill="#D3C09C"/>
+</svg>`;
+
+/* flies in on a long curve, wings beating, and settles over the target */
+function flyCraneTo(target, opt){
   opt=opt||{};
   return new Promise(resolve=>{
-    const dur  = opt.dur  || 3600;
-    const drop = opt.drop || .40;
-    const rot  = opt.rot  != null ? opt.rot : -.8;
-    const rate = (opt.rate || 6) * (REDUCED ? .35 : 1);
-    const soft = .18;
-    node.style.transition='none';
-    node.style.willChange='transform,opacity,filter,mask-image';
-    const t0=performance.now();
-    let carry=0;
+    const r=target.getBoundingClientRect();
+    const toX=r.left+r.width/2, toY=r.top+r.height/2;
+    const c=el('div','crane'); c.innerHTML=CRANE_SVG;
+    document.body.appendChild(c);
+    const W=innerWidth, H=innerHeight;
+    const put=(x,y,a,s)=>{ c.style.transform=
+      `translate(${x}px,${y}px) translate(-50%,-50%) rotate(${a}deg) scale(${s})`; };
 
+    if(REDUCED){ put(toX,toY,0,.8); setTimeout(()=>resolve(c),300); return; }
+
+    // cubic curve: in from the upper left, out wide to the right, back to centre
+    const P=[{x:-150,y:H*.20},{x:W*.34,y:-70},{x:W*1.02,y:H*.46},{x:toX,y:toY}];
+    const at=u=>{
+      const v=1-u;
+      return {
+        x: v*v*v*P[0].x + 3*v*v*u*P[1].x + 3*v*u*u*P[2].x + u*u*u*P[3].x,
+        y: v*v*v*P[0].y + 3*v*v*u*P[1].y + 3*v*u*u*P[2].y + u*u*u*P[3].y
+      };
+    };
+    const dur=opt.dur||4600, t0=performance.now();
+    put(P[0].x,P[0].y,0,1.15);
     function frame(now){
       const t=Math.min(1,(now-t0)/dur);
-      const e=1-Math.pow(1-t,3);                       // settles rather than lands
-      node.style.transform=
-        `translateY(${-(1-e)*drop*innerHeight}px) scale(${.88+.12*e}) rotate(${rot*e}deg)`;
-      node.style.filter=`blur(${(1-e)*(1-e)*9}px)`;
-      node.style.opacity=String(Math.min(1,t*2.4));
-
-      const lo=Math.max(0,(t-soft)*100), hi=Math.min(100,t*100+soft*100);
-      const mask=`linear-gradient(to bottom, #000 ${lo}%, rgba(0,0,0,.45) ${(lo+hi)/2}%, transparent ${hi}%)`;
-      node.style.webkitMaskImage=mask; node.style.maskImage=mask;
-
-      const r=node.getBoundingClientRect();
-      if(r.width && t<.97){
-        const D=FX.dpr;
-        const yA=(r.top + lo/100*r.height)*D;
-        const yB=(r.top + hi/100*r.height)*D;
-        carry += rate*(1-t*.3);
-        const n=Math.floor(carry); carry-=n;
-        if(n>0) FX.emit(r.left*D, r.right*D, Math.min(yA,yB), Math.max(yA,yB), n, colors);
-      }
-      if(t<1) requestAnimationFrame(frame);
-      else{
-        node.style.webkitMaskImage='none'; node.style.maskImage='none';
-        node.style.filter='none'; node.style.opacity='1';
-        node.style.setProperty('--lr', rot+'deg');
-        node.style.transform=`rotate(${rot}deg)`;
-        if(!REDUCED) node.classList.add('afloat');
-        resolve();
-      }
+      const u=t<.85 ? (t/.85)*.9 : .9+(1-Math.pow(1-(t-.85)/.15,3))*.1;  // eases to a stop
+      const p=at(u), q=at(Math.min(1,u+.012));
+      const a=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI;
+      put(p.x,p.y, a*.55, 1.15-.35*t);
+      if(t>.62) c.classList.add('glide');
+      if(t<1) requestAnimationFrame(frame); else resolve(c);
     }
     requestAnimationFrame(frame);
   });
+}
+
+/* folded packet opens in two beats, the way a letter actually comes apart */
+function unfoldLetter(paper, rot){
+  rot = rot==null ? -.9 : rot;
+  const hold=(ms)=>new Promise(r=>setTimeout(r,ms));
+  return (async()=>{
+    const cv=el('div','crease'); cv.classList.add('v');
+    const ch=el('div','crease');
+    ch.style.top='50%';
+    paper.appendChild(cv); paper.appendChild(ch);
+
+    paper.classList.add('folded');
+    paper.style.transition='none';
+    paper.style.transform=`scale(.46,.2) rotate(-7deg)`;
+    paper.style.opacity='1';
+    void paper.offsetWidth;
+
+    paper.style.transition='transform .85s cubic-bezier(.3,.8,.3,1)';
+    paper.style.transform=`scale(.52,.56) rotate(-4deg)`;      // the first fold opens
+    await hold(760);
+
+    paper.style.transition='transform 1s cubic-bezier(.25,.9,.25,1.02)';
+    paper.style.transform=`scale(1,1) rotate(${rot}deg)`;      // and the second
+    paper.classList.add('opened');
+    await hold(620);
+    cv.style.opacity='0'; ch.style.opacity='0';
+    await hold(700);
+    cv.remove(); ch.remove();
+    paper.style.setProperty('--lr', rot+'deg');
+    if(!REDUCED) paper.classList.add('afloat');
+  })();
 }
 
 async function chapter4(){
@@ -2521,6 +2708,7 @@ async function chapter5(){
     box.querySelector('#futSkip').onclick=()=>{ state.future=''; res(); };
   });
   state.futurePhotos=Photos.byChapter('future').map(p=>p.id);
+  Store.save();
   await fadeOutEl(box,1100);
 
   if(state.future || state.futurePhotos.length){
@@ -3021,10 +3209,16 @@ async function newYearMoment(){
 
     const letter=makePaper('ถึงตัวฉันในวันที่ 1 มกราคม 2027',
       state.futureBody, 'จากฉันในคืนสุดท้ายของปี 2026');
-    letter.style.opacity='0';
+    letter.style.visibility='hidden';
     wrap.appendChild(letter);
+
+    const crane=await flyCraneTo(letter);        // it comes in folded, on the wind
     Sound.chime();
-    await formNode(letter, null, {dur:3800, drop:.42, rot:-.9, rate:7});
+    crane.classList.add('landing');
+    crane.style.opacity='0';
+    letter.style.visibility='';
+    await unfoldLetter(letter,-.9);              // and opens where it lands
+    crane.remove();
 
     await wait(1000);
     sayNow(say,'มันมาถึงมือคุณแล้ว');
@@ -3145,7 +3339,7 @@ async function finale(){
   const again=el('button','btn ghost','เริ่มการเดินทางอีกครั้ง');
   act.appendChild(again);
   setTimeout(()=>again.classList.add('in'),900);
-  again.onclick=()=>location.reload();
+  again.onclick=async()=>{ await Store.clear(); location.reload(); };
 }
 
 /* ============================================================
@@ -3165,16 +3359,29 @@ const DEMO={seconds:0, from:0};
 
 const CHAPTERS_FN=[prologue,chapter1,chapter2,chapter3,chapter4,chapter5,chapter6,chapter7];
 async function run(){
-  for(let i=DEMO.from;i<CHAPTERS_FN.length;i++) await CHAPTERS_FN[i]();
+  for(let i=DEMO.from;i<CHAPTERS_FN.length;i++){
+    if(!DEMO.seconds) Store.save(i);       // a mark to come back to
+    await CHAPTERS_FN[i]();
+  }
 }
 
 let booted=false;
-function boot(withSound, demoSeconds){
+async function boot(withSound, demoSeconds, saved){
   if(booted) return;                       // a second press during the fade must not start a second run
   booted=true;
   if(demoSeconds){ DEMO.seconds=demoSeconds; DEMO.from=6; }
   initDownloads();
   Sound.start(withSound);
+
+  if(saved){                               // bring the evening back before the curtain lifts
+    try{
+      Object.assign(state, saved.state||{});
+      await Photos.restore(await Store.photos());
+      DEMO.from=Math.max(0,Math.min(saved.chapter, CHAPTERS_FN.length-1));
+      Store.chapter=DEMO.from;
+    }catch(e){}
+  }
+
   const g=$('#gate'); g.classList.add('hide');
   setTimeout(()=>g.remove(),2500);
   syncSoundUI(withSound);
@@ -3199,6 +3406,28 @@ function syncSoundUI(want){
 }
 $('#begin').onclick=()=>boot(true);
 $('#beginMute').onclick=()=>boot(false);
+
+/* an evening left half-finished can be picked up again */
+(function offerResume(){
+  const saved=Store.read();
+  if(!saved || saved.chapter<=0) return;
+  const ch=CHAPTERS[saved.chapter];
+  if(!ch) return;
+  const acts=$('#gate .actions'), begin=$('#begin');
+  if(!acts||!begin) return;
+  const resume=el('button','btn in','เล่นต่อ · '+ch.th);
+  resume.onclick=()=>boot(true,null,saved);
+  acts.insertBefore(resume,begin);
+  begin.textContent='เริ่มใหม่ตั้งแต่ต้น';
+  begin.className='btn ghost in';
+  begin.onclick=async()=>{ await Store.clear(); Photos.wipe(); boot(true); };
+  const mute=$('#beginMute');
+  if(mute) mute.remove();            // two clear choices; the SOUND button still mutes
+  const n=el('div','note','คุณเคยเริ่มไว้ถึง “'+ch.th+'” — ข้อความและรูปที่เขียนไว้ยังอยู่ครบ');
+  n.style.cssText+='margin-top:4px';
+  acts.insertBefore(n,resume);
+})();
+
 $('#sound').onclick=()=>{
   if(!Sound.live){                       // audio never started — try again
     Sound.toggle(); volStep=0;
