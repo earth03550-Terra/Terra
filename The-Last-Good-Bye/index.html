@@ -480,18 +480,35 @@ textarea.field{min-height:132px}
 }
 .paper.afloat{animation:letterFloat 7.5s ease-in-out infinite alternate}
 
-/* ---------- the folded crane that carries the letter ---------- */
-.crane{
+/* ---------- the letter itself, blown in on the wind ---------- */
+.flyer{
   position:fixed;left:0;top:0;z-index:25;pointer-events:none;
-  width:clamp(228px,25vw,310px);perspective:1100px;will-change:transform;
-  filter:drop-shadow(0 20px 34px rgba(0,0,0,.52)) drop-shadow(0 0 52px rgba(243,216,162,.26));
+  perspective:900px;will-change:transform;
 }
-.crane-o{transform-style:preserve-3d;will-change:transform}
-.crane svg{display:block;width:100%;height:auto;overflow:visible;transform:scaleX(-1)}
-.crane .w1,.crane .w2{transform-box:view-box;will-change:transform}
-.crane .w1{transform-origin:240px 166px}
-.crane .w2{transform-origin:226px 114px}
-.crane.landing{transition:opacity .55s ease}
+.flyer-o{transform-style:preserve-3d;will-change:transform}
+.flyer-s{
+  position:relative;border-radius:2px;
+  background:linear-gradient(168deg,#F7EFDC 0%, #EFE0C4 48%, #E2CFAA 100%);
+  box-shadow:0 26px 56px rgba(0,0,0,.56), 0 0 48px rgba(243,216,162,.2),
+             0 0 0 1px rgba(255,255,255,.1);
+  will-change:transform;
+}
+.flyer-s::before{                 /* the two creases of a letter folded in thirds */
+  content:'';position:absolute;inset:0;pointer-events:none;
+  background:
+    linear-gradient(180deg,transparent calc(33.3% - 1px),rgba(86,70,40,.3) 33.3%,
+      transparent calc(33.3% + 1px)),
+    linear-gradient(180deg,transparent calc(66.6% - 1px),rgba(86,70,40,.26) 66.6%,
+      transparent calc(66.6% + 1px));
+}
+.flyer-s::after{                  /* light and shade falling across those folds */
+  content:'';position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(180deg,
+    rgba(255,255,255,.13) 0%, rgba(0,0,0,.05) 30%, rgba(0,0,0,.17) 34%,
+    rgba(255,255,255,.08) 40%, rgba(0,0,0,.04) 63%, rgba(0,0,0,.15) 67.5%,
+    rgba(255,255,255,.05) 74%, rgba(0,0,0,.1) 100%);
+}
+.flyer.landing{transition:opacity .5s ease}
 
 /* ---------- unfolding ---------- */
 .paper.folded{transform-origin:50% 50%;backface-visibility:hidden}
@@ -2521,174 +2538,54 @@ function dissolveNode(node, colors, opt){
   });
 }
 
-/* ---- a paper crane carries the letter in, then unfolds into it ---- */
-/* folded paper, wings spread: the far wing and the tail sit behind the body,
-   the near wing in front, so a beat reads as depth and not as a flat spin */
-const CRANE_SVG=`<svg viewBox="0 0 370 270" xmlns="http://www.w3.org/2000/svg">
- <defs>
-  <linearGradient id="cgW" x1="1" y1="0" x2="0" y2=".7">
-   <stop offset="0" stop-color="#FFE09A"/><stop offset=".55" stop-color="#FBD07A"/>
-   <stop offset="1" stop-color="#E9AE4C"/>
-  </linearGradient>
-  <linearGradient id="cgW2" x1="1" y1="0" x2="0" y2=".8">
-   <stop offset="0" stop-color="#F3BE63"/><stop offset="1" stop-color="#D9983A"/>
-  </linearGradient>
-  <linearGradient id="cgB" x1=".1" y1="0" x2=".9" y2="1">
-   <stop offset="0" stop-color="#FBD077"/><stop offset="1" stop-color="#EDB047"/>
-  </linearGradient>
-  <linearGradient id="cgF" x1="0" y1="0" x2=".3" y2="1">
-   <stop offset="0" stop-color="#E7A63C"/><stop offset="1" stop-color="#C9842B"/>
-  </linearGradient>
- </defs>
- <g stroke="#9a6a1e" stroke-width="1" stroke-linejoin="round" stroke-linecap="round">
-  <polygon points="162,122 138,6 158,26" fill="#F0B64B"/>
-  <polygon points="162,122 158,26 184,116" fill="#D4932F"/>
-  <g class="w2">
-   <polygon points="228,114 62,86 166,120" fill="url(#cgW2)"/>
-   <polygon points="228,114 166,120 152,100" fill="#C9872A"/>
-  </g>
-  <polygon points="222,120 300,50 314,62" fill="#F8CE74"/>
-  <polygon points="222,120 314,62 240,138" fill="#E0A63C"/>
-  <polygon points="300,50 314,62 356,44" fill="#FAD98C"/>
-  <polygon points="314,62 356,44 318,72" fill="#C4751F"/>
-  <polygon points="150,126 232,114 252,172" fill="url(#cgB)"/>
-  <polygon points="150,126 252,172 166,188" fill="url(#cgF)"/>
-  <polygon points="196,184 204,214 214,186" fill="#CE6A26"/>
-  <polygon points="232,176 242,208 250,180" fill="#B85521"/>
-  <g class="w1">
-   <polygon points="242,160 14,246 152,192" fill="url(#cgW)"/>
-   <polygon points="152,192 14,246 176,210" fill="#EFB957"/>
-  </g>
- </g>
-</svg>`;
-
-/* A curve through the waypoints, measured so that distance — not the spacing of
-   the points — decides the speed. Without this the bird races through the long
-   stretches and stalls at every waypoint, which is what reads as "not smooth". */
-function flightPath(P){
-  const pts=[P[0],...P,P[P.length-1]], segs=P.length-1;
-  const knot=(a,b)=>Math.max(1e-4, Math.sqrt(Math.hypot(b.x-a.x,b.y-a.y))); // centripetal: no cusps, no overshoot
-  const mix=(a,b,wa,wb)=>({x:a.x*wa+b.x*wb, y:a.y*wa+b.y*wb});
-  function raw(u){
-    const s=Math.min(segs-1e-9, Math.max(0,u)*segs);
-    const i=Math.floor(s), f=s-i;
-    const p0=pts[i],p1=pts[i+1],p2=pts[i+2],p3=pts[i+3];
-    const t0=0, t1=t0+knot(p0,p1), t2=t1+knot(p1,p2), t3=t2+knot(p2,p3);
-    const t=t1+f*(t2-t1);
-    const A1=mix(p0,p1,(t1-t)/(t1-t0),(t-t0)/(t1-t0));
-    const A2=mix(p1,p2,(t2-t)/(t2-t1),(t-t1)/(t2-t1));
-    const A3=mix(p2,p3,(t3-t)/(t3-t2),(t-t2)/(t3-t2));
-    const B1=mix(A1,A2,(t2-t)/(t2-t0),(t-t0)/(t2-t0));
-    const B2=mix(A2,A3,(t3-t)/(t3-t1),(t-t1)/(t3-t1));
-    return mix(B1,B2,(t2-t)/(t2-t1),(t-t1)/(t2-t1));
-  }
-  const N=360, acc=[0];
-  let prev=raw(0);
-  for(let i=1;i<=N;i++){ const q=raw(i/N); acc.push(acc[i-1]+Math.hypot(q.x-prev.x,q.y-prev.y)); prev=q; }
-  const total=acc[N]||1;
-  return frac=>{                                   // frac of the way *along* the curve
-    const want=Math.min(1,Math.max(0,frac))*total;
-    let lo=1, hi=N;
-    while(lo<hi){ const mid=(lo+hi)>>1; acc[mid]<want ? lo=mid+1 : hi=mid; }
-    const span=acc[lo]-acc[lo-1];
-    return raw((lo-1+(span>1e-6?(want-acc[lo-1])/span:0))/N);
-  };
-}
-
-/* Glides in the way folded paper actually does: always drifting one way so it
-   never has to turn round, riding a long undulation, the nose lagging behind
-   the direction of travel, wings beating hard at first and settling to a glide. */
-function flyCraneTo(target, opt){
+/* ---- the letter blows in from far off, then unfolds where it settles ---- */
+/* It comes at the reader rather than across them: it starts small and far,
+   tumbles on the wind, grows as it nears, and squares up without a jolt. */
+function flyLetterTo(target, opt){
   opt=opt||{};
   return new Promise(resolve=>{
     const r=target.getBoundingClientRect();
     const toX=r.left+r.width/2, toY=r.top+r.height/2;
-    const c=el('div','crane');
-    c.innerHTML='<div class="crane-o">'+CRANE_SVG+'</div>';
+    const fw=Math.max(150, r.width*.54), fh=Math.max(98, r.height*.30);
+
+    const c=el('div','flyer');
+    c.innerHTML='<div class="flyer-o"><div class="flyer-s"></div></div>';
+    const o=c.querySelector('.flyer-o'), sh=c.querySelector('.flyer-s');
+    sh.style.width=fw+'px'; sh.style.height=fh+'px';
+
     const W=innerWidth, H=innerHeight;
-    // placed before it joins the page, so it never flashes at the corner
-    c.style.transform= REDUCED
-      ? `translate(${toX}px,${toY}px) translate(-50%,-50%) scale(.8)`
-      : `translate(${W+210}px,${H*.05}px) translate(-50%,-50%) scale(1.16)`;
+    const fromX=toX+W*.30, fromY=toY-H*.34;
+    const PP=820, Z0=7200;                         // how far away it begins
+    const place=(x,y,s)=>{ c.style.transform=
+      `translate(${x}px,${y}px) translate(-50%,-50%) scale(${s})`; };
+
+    place(fromX,fromY,PP/(PP+Z0));                 // set before it joins the page
     document.body.appendChild(c);
-    const o=c.querySelector('.crane-o'), svg=c.querySelector('svg');
-    const w1=c.querySelector('.w1'), w2=c.querySelector('.w2');
 
-    if(REDUCED){ setTimeout(()=>resolve(c),260); return; }
+    if(REDUCED){
+      place(toX,toY,1); o.style.transform='rotateZ(-7deg)';
+      setTimeout(()=>resolve(c),260); return;
+    }
 
-    // every waypoint sits left of the one before it, so it never turns round.
-    // A narrow screen gets a gentler weave: the same swing on a phone would be
-    // a hairpin, and a hairpin is what makes a glide look like a flick.
-    const amp=Math.max(.42,Math.min(1,W/900)), mid=.22;
-    const ride_y=d=>H*(mid+d*amp);
-    const along=flightPath([
-      {x:W+210,  y:ride_y(-.17)},
-      {x:W*.84,  y:ride_y( .07)},
-      {x:W*.69,  y:ride_y(-.10)},
-      {x:W*.58,  y:ride_y( .19)},
-      {x:toX,    y:toY}
-    ]);
-    const wrap=a=>{ while(a>180)a-=360; while(a<-180)a+=360; return a; };
-    const DEG=180/Math.PI;
-
-    const dur=opt.dur||5600;
-    const t0=performance.now();
-    let last=t0, ang=0, bank=0, flap=0, px=null, py=null, sx=-1, sy=0;
-
+    const dur=opt.dur||4300, t0=performance.now();
     function frame(now){
-      const dt=Math.min(.05,Math.max(.001,(now-last)/1000)); last=now;
       const t=Math.min(1,(now-t0)/dur);
-      // speed eased to a dead stop: no jolt at the end, no surge in the middle
-      const prog=1-Math.pow(1-t,2.8);
-      const fade=Math.pow(1-t,1.5);              // the wobble dies away with no corner
-      const p=along(prog);
-      const a=along(Math.max(0,prog-.006)), bq=along(Math.min(1,prog+.006));
+      const prog=1-Math.pow(1-t,2.6);              // eases to a dead stop
+      const fade=Math.pow(1-t,1.35);               // the tumbling dies away
 
-      // The ride is taken across the line of flight, the way air lifts paper.
-      // The direction is carried over between frames, so a tight bend in the
-      // curve cannot flick it: a sheet of paper has no instant turns either.
-      let tx=bq.x-a.x, ty=bq.y-a.y;
-      const len=Math.hypot(tx,ty)||1;
-      const kd=1-Math.exp(-7*dt);
-      sx+=(tx/len-sx)*kd; sy+=(ty/len-sy)*kd;
-      const sl=Math.hypot(sx,sy)||1;
-      const ride=Math.sin(t*Math.PI*4.1+.6)*18*fade;
-      const x=p.x-(sy/sl)*ride, y=p.y+(sx/sl)*ride;
+      const sway=Math.sin(t*Math.PI*2.6+.2)*W*.055*fade;
+      const bob =Math.sin(t*Math.PI*3.4+.7)*H*.032*fade;
+      const x=fromX+(toX-fromX)*prog+sway;
+      const y=fromY+(toY-fromY)*prog+bob;
+      const sc=PP/(PP+Z0*(1-prog));                // nearer reads as larger
 
-      // the nose follows where it actually went, smoothed at a rate the frame
-      // length cannot change, so a slow frame never jerks it
-      if(px!==null){
-        const dx=x-px, dy=y-py;
-        if(Math.hypot(dx,dy)>.3){
-          const want=wrap(Math.atan2(dy,dx)*DEG-180)*.45;   // raised wings read best near upright
-          const before=ang;
-          ang+=wrap(want-ang)*(1-Math.exp(-5.5*dt));
-          const turn=Math.max(-15,Math.min(15,wrap(ang-before)/dt*.4));
-          bank+=(turn-bank)*(1-Math.exp(-4*dt));   // it banks into a turn, as a wing must
-        }
-      }
-      px=x; py=y;
-      if(t>.88){ const k=1-Math.exp(-3.4*dt); ang-=ang*k; bank-=bank*k; }   // levels off to land
-
-      // hard beats on the way in, easing into a glide; tanh keeps the turn of
-      // each beat round instead of pointed
-      // ~1.7 beats a second slowing to ~0.8: slow enough to follow, never frozen
-      flap += dt*(5.6*Math.pow(1-t,1.1)+5.2);
-      const amp=.62+.38*Math.pow(1-t,1.1);
-      const settle=t>.88 ? 1-(t-.88)/.12 : 1;   // the beat dies out as it lands
-      const s=Math.tanh(1.7*Math.sin(flap))/.9354*settle;
-      // the wings shorten at the top and bottom of a beat, the way a real wing
-      // does when it turns out of the plane you are watching it from
-      const fore=1-.16*Math.abs(s);
-      w1.style.transform=`rotate(${(-9+s*31)*amp}deg) scaleX(${fore})`;
-      w2.style.transform=`rotate(${(7-s*25)*amp}deg) scaleX(${fore})`;
-      svg.style.filter=`brightness(${1+.07*s})`;          // light moving over the folds
-
-      const flut=Math.sin(t*Math.PI*5.2)*7*fade;          // paper catching the air
-      c.style.transform=
-        `translate(${x}px,${y}px) translate(-50%,-50%) scale(${1.16-.30*prog})`;
+      place(x,y,sc);
       o.style.transform=
-        `rotateY(${bank}deg) rotateX(${flut}deg) rotateZ(${ang+s*2*amp}deg)`;
+        `rotateY(${Math.sin(t*Math.PI*3.1+.3)*54*fade}deg) `+
+        `rotateX(${Math.sin(t*Math.PI*2.3+1.2)*40*fade}deg) `+
+        `rotateZ(${Math.sin(t*Math.PI*1.6+.5)*19*fade - 7*(1-fade)}deg)`;
+      // the sheet itself flexes, the way paper does in moving air
+      sh.style.transform=`rotateX(${Math.sin(t*Math.PI*7.2)*8*fade}deg)`;
 
       if(t<1) requestAnimationFrame(frame); else resolve(c);
     }
@@ -3398,13 +3295,13 @@ async function newYearMoment(){
     letter.style.visibility='hidden';
     wrap.appendChild(letter);
 
-    const crane=await flyCraneTo(letter);        // it comes in folded, on the wind
+    const flyer=await flyLetterTo(letter);       // it blows in, still folded
     Sound.chime();
-    crane.classList.add('landing');
-    crane.style.opacity='0';
+    flyer.classList.add('landing');
+    flyer.style.opacity='0';
     letter.style.visibility='';
-    await unfoldLetter(letter,-.9);              // and opens where it lands
-    crane.remove();
+    await unfoldLetter(letter,-.9);              // and opens where it settles
+    flyer.remove();
 
     await wait(1000);
     sayNow(say,'มันมาถึงมือคุณแล้ว');
