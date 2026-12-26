@@ -337,6 +337,35 @@ button{font-family:inherit;color:inherit;border:0;background:none;cursor:pointer
 .btn.tiny{font-size:11.5px;padding:9px 18px;border-color:rgba(166,169,178,.1);color:rgba(166,169,178,.4)}
 .btn.tiny:hover{color:rgba(233,220,196,.78);border-color:rgba(233,220,196,.28)}
 .btn.ghost:hover{color:rgba(233,220,196,.8);border-color:rgba(233,220,196,.3)}
+.btn.share{display:inline-flex;align-items:center;gap:9px}
+.btn.share svg{opacity:.8}
+
+/* what the share button says back, when there is no share sheet to open */
+.toast{
+  position:fixed;left:50%;bottom:46px;z-index:80;pointer-events:none;
+  transform:translate(-50%,14px);padding:14px 26px;border-radius:999px;
+  background:rgba(12,16,26,.94);border:1px solid rgba(243,216,162,.3);
+  color:var(--ivory);font-size:14.5px;letter-spacing:.012em;
+  text-align:center;max-width:calc(100vw - 52px);line-height:1.55;
+  box-shadow:0 18px 44px rgba(0,0,0,.55);opacity:0;transition:.45s var(--ease);
+}
+.toast.in{opacity:1;transform:translate(-50%,0)}
+.linkbox{
+  position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;
+  padding:26px;background:rgba(5,7,12,.84);opacity:0;transition:.4s var(--ease);
+}
+.linkbox.in{opacity:1}
+.linkbox .lb{
+  width:100%;max-width:430px;padding:30px 28px;border-radius:18px;text-align:center;
+  background:rgba(16,20,32,.97);border:1px solid rgba(243,216,162,.26);
+}
+.linkbox p{font-size:15.5px;line-height:1.75;color:var(--ivory);margin-bottom:18px}
+.linkbox input{
+  width:100%;padding:13px 14px;border-radius:10px;font:inherit;font-size:13.5px;
+  text-align:center;color:#fff;background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.17);
+}
+.linkbox .btn{margin-top:20px;opacity:1;transform:none;pointer-events:auto}
 .btn.warm{border-color:rgba(216,180,119,.45);color:var(--sunrise);box-shadow:0 0 50px rgba(216,180,119,.1)}
 .btn.warm:hover{background:rgba(216,180,119,.12);box-shadow:0 0 70px rgba(216,180,119,.2)}
 
@@ -874,6 +903,7 @@ textarea.field{min-height:132px}
       </div>
       <button class="btn in" id="begin">เริ่มต้นการเดินทาง</button>
       <button class="btn ghost in" id="beginMute">เริ่มแบบไม่มีเสียง</button>
+      <button class="btn ghost in share" id="shareGate"></button>
     </div>
   </div>
 </div>
@@ -3492,10 +3522,90 @@ async function finale(){
   setTimeout(()=>w.style.opacity='1',300);
 
   const act=actions();
+  const share=shareButton('ชวนเพื่อนมาส่งท้ายปีด้วยกัน');
   const again=el('button','btn ghost','เริ่มการเดินทางอีกครั้ง');
-  act.appendChild(again);
-  setTimeout(()=>again.classList.add('in'),900);
+  act.appendChild(share); act.appendChild(again);
+  setTimeout(()=>share.classList.add('in'),700);
+  setTimeout(()=>again.classList.add('in'),1100);
   again.onclick=async()=>{ await Store.clear(); location.reload(); };
+}
+
+/* ============================================================
+   4b. SHARE — asking a friend along
+   ============================================================ */
+/* The address a friend can actually open. The page may be running somewhere
+   private (a preview, a copy saved to disk), and a link to that is no use to
+   anyone else, so what goes out is always the public address of the site. */
+const SITE_URL  = 'https://earth03550-terra.github.io/Terra/';
+const SHARE_TEXT= 'มาส่งท้ายปี 2026 ด้วยกัน — นับถอยหลังสู่ปี 2027 แล้วเขียนจดหมายถึงตัวเองในปีหน้า';
+
+const SHARE_ICON=`<svg width="15" height="15" viewBox="0 0 24 24" fill="none"
+ stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+ <circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/>
+ <path d="M8.3 10.8l7.4-4.3M8.3 13.2l7.4 4.3"/></svg>`;
+
+let toastT=0;
+function toast(msg){
+  let t=$('#toast');
+  if(!t){ t=el('div','toast'); t.id='toast'; document.body.appendChild(t); }
+  t.textContent=msg;
+  requestAnimationFrame(()=>t.classList.add('in'));
+  clearTimeout(toastT);
+  toastT=setTimeout(()=>t.classList.remove('in'),3400);
+}
+
+async function copyText(txt){
+  try{ await navigator.clipboard.writeText(txt); return true; }catch(e){}
+  try{                                   // older browsers, and pages without clipboard rights
+    const ta=el('textarea');
+    ta.value=txt; ta.setAttribute('readonly','');
+    ta.style.cssText='position:fixed;top:0;left:-9999px;opacity:0';
+    document.body.appendChild(ta);
+    ta.select(); ta.setSelectionRange(0,txt.length);
+    const ok=document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }catch(e){ return false; }
+}
+
+/* last resort: show the address so it can be copied by hand */
+function showLink(){
+  const box=el('div','linkbox');
+  box.innerHTML=`<div class="lb">
+      <p>ส่งลิงก์นี้ให้เพื่อนได้เลย</p>
+      <input type="text" readonly value="${SITE_URL}">
+      <button class="btn ghost">ปิด</button>
+    </div>`;
+  document.body.appendChild(box);
+  requestAnimationFrame(()=>box.classList.add('in'));
+  const inp=box.querySelector('input');
+  inp.focus(); inp.select();
+  const close=()=>{ box.classList.remove('in'); setTimeout(()=>box.remove(),420); };
+  box.querySelector('button').onclick=close;
+  box.onclick=e=>{ if(e.target===box) close(); };
+}
+
+async function shareSite(){
+  const data={title:'THE LAST GOODBYE', text:SHARE_TEXT, url:SITE_URL};
+  try{
+    if(navigator.share && (!navigator.canShare || navigator.canShare(data))){
+      await navigator.share(data);
+      return;                                  // the phone's own share sheet did it
+    }
+  }catch(e){
+    if(e && (e.name==='AbortError' || e.name==='NotAllowedError')) {
+      if(e.name==='AbortError') return;        // they closed the sheet themselves
+    }
+  }
+  if(await copyText(SHARE_TEXT+'\n'+SITE_URL)) toast('คัดลอกลิงก์แล้ว — ส่งให้เพื่อนได้เลย');
+  else showLink();
+}
+
+function shareButton(label, cls){
+  const b=el('button','btn share '+(cls||''));
+  b.innerHTML=SHARE_ICON+'<span>'+(label||'ชวนเพื่อนมาเล่น')+'</span>';
+  b.onclick=()=>shareSite();
+  return b;
 }
 
 /* ============================================================
@@ -3567,6 +3677,11 @@ function syncSoundUI(want){
 }
 $('#begin').onclick=()=>boot(true);
 $('#beginMute').onclick=()=>boot(false);
+(function(){
+  const b=$('#shareGate');
+  b.innerHTML=SHARE_ICON+'<span>ชวนเพื่อนมาเล่น</span>';
+  b.onclick=()=>shareSite();
+})();
 
 /* an evening left half-finished can be picked up again */
 (function offerResume(){
